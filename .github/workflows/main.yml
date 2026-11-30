@@ -26,8 +26,12 @@ jobs:
         with:
           channel: stable
 
-      - name: Check Flutter
-        run: flutter doctor -v
+      - name: Generate Android project
+        run: flutter create --platforms=android --org com.netscope .
+
+      - name: Add WiFi permissions
+        run: |
+          python3 -c "p='android/app/src/main/AndroidManifest.xml'; s=open(p).read(); marker='<application'; perms='    <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>\n    <uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\"/>\n    <uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\"/>\n    <uses-permission android:name=\"android.permission.CHANGE_WIFI_STATE\"/>\n'; s=s.replace(marker, perms + marker, 1); open(p,'w').write(s)"
 
       - name: Install dependencies
         run: flutter pub get
