@@ -1,5 +1,5 @@
 
-name: Build NET SCOPE APK
+name: Build net scope apk
 
 on:
   workflow_dispatch:
