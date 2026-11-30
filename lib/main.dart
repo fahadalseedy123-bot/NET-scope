@@ -1,10 +1,16 @@
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:wifi_scan/wifi_scan.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const NetScopeApp());
 }
+
+const Color bg = Color(0xFF0B0814);
+const Color purple = Color(0xFF9B5CFF);
+const Color card = Color(0xFF1C1530);
 
 class NetScopeApp extends StatelessWidget {
   const NetScopeApp({super.key});
@@ -13,10 +19,13 @@ class NetScopeApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF100B20),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFFAC68FF),
+      title: 'NET SCOPE',
+      theme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: bg,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: purple,
+          brightness: Brightness.dark,
         ),
       ),
       home: const ScannerPage(),
@@ -33,33 +42,94 @@ class ScannerPage extends StatefulWidget {
 
 class _ScannerPageState extends State<ScannerPage> {
   List<WiFiAccessPoint> networks = [];
+  StreamSubscription<List<WiFiAccessPoint>>? subscription;
+
   bool scanning = false;
   String status = 'Ready to scan';
+  String errorMessage = '';
+
+  @override
+  void initState() {
+    super.initState();
+    subscription = WiFiScan.instance.onScannedResultsAvailable.listen(
+      (results) {
+        if (!mounted) return;
+        setState(() {
+          networks = [...results]
+            ..sort((a, b) => b.level.compareTo(a.level));
+        });
+      },
+      onError: (error) {
+        if (!mounted) return;
+        setState(() => errorMessage = error.toString());
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    subscription?.cancel();
+    super.dispose();
+  }
 
   Future<void> scanNetworks() async {
+    if (scanning) return;
+
     setState(() {
       scanning = true;
-      status = 'Scanning nearby networks...';
+      errorMessage = '';
+      status = 'Checking permissions...';
     });
 
     try {
-      final can = await WiFiScan.instance.canStartScan(
+      final permission = await WiFiScan.instance.canStartScan(
         askPermissions: true,
       );
 
-      if (can != CanStartScan.yes) {
+      if (permission != CanStartScan.yes) {
         setState(() {
           scanning = false;
-          status = 'Permission or Wi-Fi service unavailable';
+          status = 'Scan unavailable';
+          errorMessage =
+              'Permission denied or location service is disabled. '
+              'Enable Wi-Fi and Location in phone settings.';
         });
         return;
       }
 
-      await WiFiScan.instance.startScan();
+      setState(() => status = 'Scanning nearby networks...');
 
-      await Future.delayed(const Duration(seconds: 3));
+      final started = await WiFiScan.instance.startScan();
 
-      final results = await WiFiScan.instance.getScannedResults();
+      if (!started) {
+        setState(() {
+          scanning = false;
+          status = 'Scan could not start';
+          errorMessage =
+              'Android may limit repeated scans. Wait a moment and try again.';
+        });
+        return;
+      }
+
+      await Future.delayed(const Duration(seconds: 5));
+
+      final resultPermission =
+          await WiFiScan.instance.canGetScannedResults(
+        askPermissions: true,
+      );
+
+      if (resultPermission != CanGetScannedResults.yes) {
+        setState(() {
+          scanning = false;
+          status = 'Cannot read scan results';
+          errorMessage =
+              'Allow location permission and turn on Location services.';
+        });
+        return;
+      }
+
+      final results =
+          await WiFiScan.instance.getScannedResults();
 
       results.sort((a, b) => b.level.compareTo(a.level));
 
@@ -69,34 +139,29 @@ class _ScannerPageState extends State<ScannerPage> {
         networks = results;
         scanning = false;
         status = results.isEmpty
-            ? 'No networks found. Try again.'
-            : 'Scan completed successfully';
+            ? 'No visible networks found'
+            : 'Scan completed';
+        errorMessage = results.isEmpty
+            ? 'Make sure Wi-Fi is enabled and try again later.'
+            : '';
       });
     } catch (e) {
       if (!mounted) return;
-
       setState(() {
         scanning = false;
-        status = 'Scan failed: $e';
+        status = 'Scan error';
+        errorMessage = e.toString();
       });
     }
   }
 
-  int getSignalPercent(int dbm) {
-    return (((dbm + 100) * 2).clamp(0, 100)).toInt();
-  }
-
-  String getBand(int frequency) {
-    if (frequency >= 5925) return '6 GHz';
-    if (frequency >= 4900) return '5 GHz';
-    return '2.4 GHz';
-  }
+  int signalPercent(int dbm) =>
+      ((dbm + 100) * 2).clamp(0, 100);
 
   int getChannel(int frequency) {
-    if (frequency >= 2412 && frequency <= 2484) {
-      return frequency == 2484
-          ? 14
-          : ((frequency - 2407) / 5).round();
+    if (frequency == 2484) return 14;
+    if (frequency >= 2412 && frequency <= 2472) {
+      return ((frequency - 2407) / 5).round();
     }
     if (frequency >= 5000 && frequency < 5925) {
       return ((frequency - 5000) / 5).round();
@@ -107,99 +172,256 @@ class _ScannerPageState extends State<ScannerPage> {
     return 0;
   }
 
-  Color signalColor(int dbm) {
+  String getBand(int frequency) {
+    if (frequency >= 5925) return '6 GHz';
+    if (frequency >= 4900) return '5 GHz';
+    if (frequency >= 2400) return '2.4 GHz';
+    return 'Unknown';
+  }
+
+  Color getSignalColor(int dbm) {
     if (dbm >= -60) return Colors.greenAccent;
     if (dbm >= -75) return Colors.orangeAccent;
     return Colors.redAccent;
   }
 
+  Widget detail(String title, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 105,
+            child: Text(
+              title,
+              style: const TextStyle(color: Colors.white54),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget networkCard(WiFiAccessPoint wifi, int index) {
+    final percent = signalPercent(wifi.level);
+    final signal = getSignalColor(wifi.level);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 13),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: purple.withOpacity(0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.wifi,
+                color: purple,
+                size: 30,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  wifi.ssid.isEmpty ? 'Hidden Network' : wifi.ssid,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Text(
+                '$percent%',
+                style: TextStyle(
+                  color: signal,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: LinearProgressIndicator(
+              value: percent / 100,
+              minHeight: 7,
+              backgroundColor: Colors.white12,
+              valueColor: AlwaysStoppedAnimation(signal),
+            ),
+          ),
+          const SizedBox(height: 14),
+          detail('BSSID', wifi.bssid),
+          detail('Signal', '${wifi.level} dBm'),
+          detail('Frequency', '${wifi.frequency} MHz'),
+          detail('Band', getBand(wifi.frequency)),
+          detail('Channel', '${getChannel(wifi.frequency)}'),
+          detail(
+            'Security',
+            wifi.capabilities.isEmpty
+                ? 'Unknown'
+                : wifi.capabilities,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1B1230),
-        title: const Text(
-          'NET SCOPE',
-          style: TextStyle(
-            color: Color(0xFFC58AFF),
-            fontWeight: FontWeight.bold,
-            letterSpacing: 3,
-          ),
-        ),
-        centerTitle: true,
-        leading: const Icon(
-          Icons.wifi_tethering,
-          color: Color(0xFFC58AFF),
-        ),
-      ),
       body: SafeArea(
         child: Column(
           children: [
-            const SizedBox(height: 20),
-            const Icon(
-              Icons.radar,
-              size: 75,
-              color: Color(0xFFB36AFF),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'NETWORK SCANNER',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 2,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              status,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white60),
-            ),
-            const SizedBox(height: 18),
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 24),
-              width: double.infinity,
-              height: 55,
-              child: ElevatedButton.icon(
-                onPressed: scanning ? null : scanNetworks,
-                icon: Icon(
-                  scanning ? Icons.hourglass_top : Icons.wifi_find,
-                ),
-                label: Text(
-                  scanning ? 'SCANNING...' : 'SCAN NETWORKS',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.5,
-                  ),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF883BCE),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.all(20),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'DETECTED NETWORKS',
-                    style: TextStyle(
-                      color: Color(0xFFC58AFF),
-                      fontWeight: FontWeight.bold,
+                  const Icon(
+                    Icons.radar,
+                    color: purple,
+                    size: 42,
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'NET SCOPE',
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 2,
+                          ),
+                        ),
+                        Text(
+                          'WI-FI NETWORK ANALYZER',
+                          style: TextStyle(
+                            color: purple,
+                            fontSize: 10,
+                            letterSpacing: 1.5,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  Text('${networks.length} FOUND'),
+                  const Icon(
+                    Icons.shield_outlined,
+                    color: purple,
+                    size: 28,
+                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 10),
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 18),
+              padding: const EdgeInsets.all(20),
+              width: double.infinity,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [
+                    Color(0xFF39215C),
+                    Color(0xFF1C1530),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: purple.withOpacity(0.4)),
+              ),
+              child: Column(
+                children: [
+                  const Text(
+                    'NETWORK DISCOVERY',
+                    style: TextStyle(
+                      letterSpacing: 2,
+                      color: Colors.white70,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Icon(
+                    scanning ? Icons.radar : Icons.wifi_tethering,
+                    size: 62,
+                    color: purple,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    status,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                  if (errorMessage.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorMessage,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.orangeAccent,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton.icon(
+                      onPressed: scanning ? null : scanNetworks,
+                      icon: Icon(
+                        scanning ? Icons.hourglass_top : Icons.search,
+                      ),
+                      label: Text(
+                        scanning ? 'SCANNING...' : 'START SCAN',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 2,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: purple,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 12),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'NEARBY NETWORKS',
+                      style: TextStyle(
+                        color: purple,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${networks.length} FOUND',
+                    style: const TextStyle(color: Colors.white60),
+                  ),
+                ],
+              ),
+            ),
             Expanded(
               child: networks.isEmpty
                   ? const Center(
@@ -207,105 +429,31 @@ class _ScannerPageState extends State<ScannerPage> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.wifi_off,
-                            size: 55,
+                            Icons.wifi_find,
+                            size: 60,
                             color: Colors.white24,
                           ),
                           SizedBox(height: 12),
                           Text(
-                            'No networks displayed',
+                            'No networks scanned yet',
                             style: TextStyle(color: Colors.white54),
                           ),
+                          SizedBox(height: 6),
                           Text(
-                            'Press SCAN NETWORKS to begin',
-                            style: TextStyle(color: Colors.white38),
+                            'Press START SCAN to find Wi-Fi',
+                            style: TextStyle(
+                              color: Colors.white30,
+                              fontSize: 12,
+                            ),
                           ),
                         ],
                       ),
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
                       itemCount: networks.length,
-                      itemBuilder: (context, index) {
-                        final wifi = networks[index];
-                        final percent = getSignalPercent(wifi.level);
-
-                        return Card(
-                          color: const Color(0xFF211735),
-                          margin: const EdgeInsets.only(bottom: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(15),
-                            side: const BorderSide(
-                              color: Color(0xFF59347D),
-                            ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(15),
-                            child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      Icons.wifi,
-                                      size: 30,
-                                      color: signalColor(wifi.level),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Text(
-                                        wifi.ssid.isEmpty
-                                            ? 'Hidden Network'
-                                            : wifi.ssid,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 17,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      '$percent%',
-                                      style: TextStyle(
-                                        color: signalColor(wifi.level),
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: LinearProgressIndicator(
-                                    value: percent / 100,
-                                    minHeight: 7,
-                                    backgroundColor: Colors.white12,
-                                    valueColor:
-                                        AlwaysStoppedAnimation<Color>(
-                                      signalColor(wifi.level),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 14),
-                                Text('BSSID: ${wifi.bssid}'),
-                                Text('Signal: ${wifi.level} dBm'),
-                                Text(
-                                  'Frequency: ${wifi.frequency} MHz',
-                                ),
-                                Text(
-                                  'Band: ${getBand(wifi.frequency)}',
-                                ),
-                                Text(
-                                  'Channel: ${getChannel(wifi.frequency)}',
-                                ),
-                                Text(
-                                  'Security: ${wifi.capabilities}',
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
+                      itemBuilder: (context, index) =>
+                          networkCard(networks[index], index),
                     ),
             ),
           ],
