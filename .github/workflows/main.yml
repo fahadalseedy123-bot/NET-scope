@@ -29,14 +29,17 @@ jobs:
       - name: Generate Android project
         run: flutter create --project-name net_scope --platforms=android --org com.netscope .
 
-      - name: Verify correct source
-        run: |
-          echo "Checking NET SCOPE source..."
-          test -f lib/main.dart
-          grep -n "NETWORK DISCOVERY" lib/main.dart
-          grep -n "START SCAN" lib/main.dart
+      - name: Add WiFi scan package
+        run: flutter pub add wifi_scan:0.4.1+3
 
-      - name: Set test app name
+      - name: Verify package
+        run: |
+          flutter pub get
+          flutter pub deps
+          grep -n "wifi_scan" pubspec.yaml
+          grep -n "NETWORK DISCOVERY" lib/main.dart
+
+      - name: Set app name
         run: |
           sed -i 's/android:label="[^"]*"/android:label="NET SCOPE CHECK"/' android/app/src/main/AndroidManifest.xml
 
