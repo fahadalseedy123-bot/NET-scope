@@ -10,7 +10,7 @@ void main() {
 
 const Color bg = Color(0xFF0B0814);
 const Color purple = Color(0xFF9B5CFF);
-const Color card = Color(0xFF1C1530);
+const Color panel = Color(0xFF1C1530);
 
 class NetScopeApp extends StatelessWidget {
   const NetScopeApp({super.key});
@@ -20,12 +20,10 @@ class NetScopeApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'NET SCOPE',
-      theme: ThemeData(
-        brightness: Brightness.dark,
+      theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: bg,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: purple,
-          brightness: Brightness.dark,
+        colorScheme: const ColorScheme.dark(
+          primary: purple,
         ),
       ),
       home: const ScannerPage(),
@@ -43,27 +41,21 @@ class ScannerPage extends StatefulWidget {
 class _ScannerPageState extends State<ScannerPage> {
   List<WiFiAccessPoint> networks = [];
   StreamSubscription<List<WiFiAccessPoint>>? subscription;
-
   bool scanning = false;
   String status = 'Ready to scan';
-  String errorMessage = '';
+  String error = '';
 
   @override
   void initState() {
     super.initState();
-    subscription = WiFiScan.instance.onScannedResultsAvailable.listen(
-      (results) {
-        if (!mounted) return;
-        setState(() {
-          networks = [...results]
-            ..sort((a, b) => b.level.compareTo(a.level));
-        });
-      },
-      onError: (error) {
-        if (!mounted) return;
-        setState(() => errorMessage = error.toString());
-      },
-    );
+    subscription =
+        WiFiScan.instance.onScannedResultsAvailable.listen((results) {
+      if (!mounted) return;
+      setState(() {
+        networks = [...results]
+          ..sort((a, b) => b.level.compareTo(a.level));
+      });
+    });
   }
 
   @override
@@ -72,13 +64,13 @@ class _ScannerPageState extends State<ScannerPage> {
     super.dispose();
   }
 
-  Future<void> scanNetworks() async {
+  Future<void> scan() async {
     if (scanning) return;
 
     setState(() {
       scanning = true;
-      errorMessage = '';
       status = 'Checking permissions...';
+      error = '';
     });
 
     try {
@@ -89,41 +81,36 @@ class _ScannerPageState extends State<ScannerPage> {
       if (permission != CanStartScan.yes) {
         setState(() {
           scanning = false;
-          status = 'Scan unavailable';
-          errorMessage =
-              'Permission denied or location service is disabled. '
-              'Enable Wi-Fi and Location in phone settings.';
+          status = 'Permission required';
+          error = 'Enable Wi-Fi and Location permissions.';
         });
         return;
       }
 
-      setState(() => status = 'Scanning nearby networks...');
+      setState(() => status = 'Scanning networks...');
 
       final started = await WiFiScan.instance.startScan();
 
       if (!started) {
         setState(() {
           scanning = false;
-          status = 'Scan could not start';
-          errorMessage =
-              'Android may limit repeated scans. Wait a moment and try again.';
+          status = 'Scan unavailable';
+          error = 'Wait a moment and try again.';
         });
         return;
       }
 
       await Future.delayed(const Duration(seconds: 5));
 
-      final resultPermission =
-          await WiFiScan.instance.canGetScannedResults(
+      final access = await WiFiScan.instance.canGetScannedResults(
         askPermissions: true,
       );
 
-      if (resultPermission != CanGetScannedResults.yes) {
+      if (access != CanGetScannedResults.yes) {
         setState(() {
           scanning = false;
-          status = 'Cannot read scan results';
-          errorMessage =
-              'Allow location permission and turn on Location services.';
+          status = 'Cannot read results';
+          error = 'Check application permissions.';
         });
         return;
       }
@@ -139,26 +126,27 @@ class _ScannerPageState extends State<ScannerPage> {
         networks = results;
         scanning = false;
         status = results.isEmpty
-            ? 'No visible networks found'
-            : 'Scan completed';
-        errorMessage = results.isEmpty
-            ? 'Make sure Wi-Fi is enabled and try again later.'
+            ? 'No networks found'
+            : 'Scan completed successfully';
+        error = results.isEmpty
+            ? 'Enable Wi-Fi and Location, then try again.'
             : '';
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         scanning = false;
-        status = 'Scan error';
-        errorMessage = e.toString();
+        status = 'Scan failed';
+        error = e.toString();
       });
     }
   }
 
-  int signalPercent(int dbm) =>
-      ((dbm + 100) * 2).clamp(0, 100);
+  int signalPercent(int dbm) {
+    return (((dbm + 100) * 2).clamp(0, 100)).toInt();
+  }
 
-  int getChannel(int frequency) {
+  int channel(int frequency) {
     if (frequency == 2484) return 14;
     if (frequency >= 2412 && frequency <= 2472) {
       return ((frequency - 2407) / 5).round();
@@ -172,14 +160,14 @@ class _ScannerPageState extends State<ScannerPage> {
     return 0;
   }
 
-  String getBand(int frequency) {
+  String band(int frequency) {
     if (frequency >= 5925) return '6 GHz';
     if (frequency >= 4900) return '5 GHz';
     if (frequency >= 2400) return '2.4 GHz';
     return 'Unknown';
   }
 
-  Color getSignalColor(int dbm) {
+  Color signalColor(int dbm) {
     if (dbm >= -60) return Colors.greenAccent;
     if (dbm >= -75) return Colors.orangeAccent;
     return Colors.redAccent;
@@ -192,7 +180,7 @@ class _ScannerPageState extends State<ScannerPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 105,
+            width: 100,
             child: Text(
               title,
               style: const TextStyle(color: Colors.white54),
@@ -211,26 +199,22 @@ class _ScannerPageState extends State<ScannerPage> {
 
   Widget networkCard(WiFiAccessPoint wifi, int index) {
     final percent = signalPercent(wifi.level);
-    final signal = getSignalColor(wifi.level);
+    final color = signalColor(wifi.level);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 13),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: card,
+        color: panel,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: purple.withOpacity(0.35)),
+        border: Border.all(color: purple.withOpacity(0.4)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.wifi,
-                color: purple,
-                size: 30,
-              ),
+              const Icon(Icons.wifi, color: purple, size: 30),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -246,9 +230,9 @@ class _ScannerPageState extends State<ScannerPage> {
               Text(
                 '$percent%',
                 style: TextStyle(
-                  color: signal,
+                  color: color,
+                  fontSize: 19,
                   fontWeight: FontWeight.bold,
-                  fontSize: 18,
                 ),
               ),
             ],
@@ -260,21 +244,18 @@ class _ScannerPageState extends State<ScannerPage> {
               value: percent / 100,
               minHeight: 7,
               backgroundColor: Colors.white12,
-              valueColor: AlwaysStoppedAnimation(signal),
+              valueColor: AlwaysStoppedAnimation(color),
             ),
           ),
           const SizedBox(height: 14),
           detail('BSSID', wifi.bssid),
           detail('Signal', '${wifi.level} dBm'),
           detail('Frequency', '${wifi.frequency} MHz'),
-          detail('Band', getBand(wifi.frequency)),
-          detail('Channel', '${getChannel(wifi.frequency)}'),
-          detail(
-            'Security',
-            wifi.capabilities.isEmpty
-                ? 'Unknown'
-                : wifi.capabilities,
-          ),
+          detail('Band', band(wifi.frequency)),
+          detail('Channel', '${channel(wifi.frequency)}'),
+          detail('Security', wifi.capabilities.isEmpty
+              ? 'Unknown'
+              : wifi.capabilities),
         ],
       ),
     );
@@ -290,11 +271,7 @@ class _ScannerPageState extends State<ScannerPage> {
               padding: const EdgeInsets.all(20),
               child: Row(
                 children: [
-                  const Icon(
-                    Icons.radar,
-                    color: purple,
-                    size: 42,
-                  ),
+                  const Icon(Icons.radar, color: purple, size: 43),
                   const SizedBox(width: 12),
                   const Expanded(
                     child: Column(
@@ -303,13 +280,13 @@ class _ScannerPageState extends State<ScannerPage> {
                         Text(
                           'NET SCOPE',
                           style: TextStyle(
-                            fontSize: 24,
+                            fontSize: 25,
                             fontWeight: FontWeight.bold,
                             letterSpacing: 2,
                           ),
                         ),
                         Text(
-                          'WI-FI NETWORK ANALYZER',
+                          'WIRELESS NETWORK ANALYZER',
                           style: TextStyle(
                             color: purple,
                             fontSize: 10,
@@ -319,11 +296,7 @@ class _ScannerPageState extends State<ScannerPage> {
                       ],
                     ),
                   ),
-                  const Icon(
-                    Icons.shield_outlined,
-                    color: purple,
-                    size: 28,
-                  ),
+                  const Icon(Icons.shield, color: purple, size: 28),
                 ],
               ),
             ),
@@ -334,7 +307,7 @@ class _ScannerPageState extends State<ScannerPage> {
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   colors: [
-                    Color(0xFF39215C),
+                    Color(0xFF422267),
                     Color(0xFF1C1530),
                   ],
                 ),
@@ -350,22 +323,18 @@ class _ScannerPageState extends State<ScannerPage> {
                       color: Colors.white70,
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 15),
                   Icon(
                     scanning ? Icons.radar : Icons.wifi_tethering,
-                    size: 62,
+                    size: 65,
                     color: purple,
                   ),
                   const SizedBox(height: 12),
-                  Text(
-                    status,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white70),
-                  ),
-                  if (errorMessage.isNotEmpty) ...[
+                  Text(status, textAlign: TextAlign.center),
+                  if (error.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(
-                      errorMessage,
+                      error,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         color: Colors.orangeAccent,
@@ -378,7 +347,7 @@ class _ScannerPageState extends State<ScannerPage> {
                     width: double.infinity,
                     height: 52,
                     child: ElevatedButton.icon(
-                      onPressed: scanning ? null : scanNetworks,
+                      onPressed: scanning ? null : scan,
                       icon: Icon(
                         scanning ? Icons.hourglass_top : Icons.search,
                       ),
@@ -415,10 +384,7 @@ class _ScannerPageState extends State<ScannerPage> {
                       ),
                     ),
                   ),
-                  Text(
-                    '${networks.length} FOUND',
-                    style: const TextStyle(color: Colors.white60),
-                  ),
+                  Text('${networks.length} FOUND'),
                 ],
               ),
             ),
@@ -440,11 +406,8 @@ class _ScannerPageState extends State<ScannerPage> {
                           ),
                           SizedBox(height: 6),
                           Text(
-                            'Press START SCAN to find Wi-Fi',
-                            style: TextStyle(
-                              color: Colors.white30,
-                              fontSize: 12,
-                            ),
+                            'Press START SCAN',
+                            style: TextStyle(color: Colors.white30),
                           ),
                         ],
                       ),
@@ -452,8 +415,9 @@ class _ScannerPageState extends State<ScannerPage> {
                   : ListView.builder(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       itemCount: networks.length,
-                      itemBuilder: (context, index) =>
-                          networkCard(networks[index], index),
+                      itemBuilder: (context, index) {
+                        return networkCard(networks[index], index);
+                      },
                     ),
             ),
           ],
