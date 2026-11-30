@@ -1,0 +1,61 @@
+
+name: Build NET Scope APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Create Android project
+        run: flutter create --platforms=android --org com.netscope .
+
+      - name: Configure WiFi permissions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+
+          permissions = [
+              'android.permission.ACCESS_WIFI_STATE',
+              'android.permission.CHANGE_WIFI_STATE',
+              'android.permission.ACCESS_FINE_LOCATION',
+              'android.permission.ACCESS_COARSE_LOCATION',
+              'android.permission.NEARBY_WIFI_DEVICES',
+          ]
+
+          for permission in permissions:
+              tag = f'<uses-permission android:name="{permission}"/>'
+              if permission not in s:
+                  s = s.replace('<application', f'    {tag}\n    <application', 1)
+
+          s = s.replace('android:label="net_scope"', 'android:label="NET Scope"')
+          p.write_text(s)
+          PY
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NET-Scope-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
