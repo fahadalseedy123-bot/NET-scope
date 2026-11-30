@@ -1,5 +1,5 @@
 
-name: Build net scope apk
+name: Build NET SCOPE CHECK
 
 on:
   workflow_dispatch:
@@ -27,11 +27,25 @@ jobs:
           channel: stable
 
       - name: Generate Android project
-        run: flutter create --project-name net_scope --platforms=android --org com.netscope . 
+        run: flutter create --project-name net_scope --platforms=android --org com.netscope .
+
+      - name: Verify correct source
+        run: |
+          echo "Checking NET SCOPE source..."
+          test -f lib/main.dart
+          grep -n "NETWORK DISCOVERY" lib/main.dart
+          grep -n "START SCAN" lib/main.dart
+
+      - name: Set test app name
+        run: |
+          sed -i 's/android:label="[^"]*"/android:label="NET SCOPE CHECK"/' android/app/src/main/AndroidManifest.xml
 
       - name: Add WiFi permissions
         run: |
           python3 -c "p='android/app/src/main/AndroidManifest.xml'; s=open(p).read(); marker='<application'; perms='    <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>\n    <uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\"/>\n    <uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\"/>\n    <uses-permission android:name=\"android.permission.CHANGE_WIFI_STATE\"/>\n'; s=s.replace(marker, perms + marker, 1); open(p,'w').write(s)"
+
+      - name: Clean project
+        run: flutter clean
 
       - name: Install dependencies
         run: flutter pub get
@@ -42,5 +56,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NET-SCOPE-APK
+          name: NET-SCOPE-CHECK-${{ github.run_number }}
           path: build/app/outputs/flutter-apk/app-release.apk
