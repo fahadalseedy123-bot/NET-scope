@@ -27,7 +27,7 @@ jobs:
           channel: stable
 
       - name: Generate Android project
-        run: flutter create --platforms=android --org com.netscope .
+        run: flutter create --project-name net_scope --platforms=android --org com.netscope . 
 
       - name: Add WiFi permissions
         run: |
